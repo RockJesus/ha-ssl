@@ -487,6 +487,11 @@ def _validate_cert_pair(fullchain: str, key: str) -> None:
 
 HTTPS_BOOTSTRAP_FILE = "https_bootstrap.json"
 
+# Endpoint that answers without authentication. Probing an authenticated
+# endpoint (e.g. /api/) returns 401 and makes HA record a failed login attempt
+# from 127.0.0.1, which ends up as a persistent notification on every restart.
+_TLS_PROBE_PATH = "/auth/providers"
+
 
 def _cert_fingerprint(fullchain: str) -> str:
     """Return a stable fingerprint of the certificate file."""
@@ -503,12 +508,14 @@ async def async_local_tls_ready(
     session = async_get_clientsession(hass)
     try:
         async with session.get(
-            f"https://127.0.0.1:{_coerce_port(port)}/api/",
+            f"https://127.0.0.1:{_coerce_port(port)}{_TLS_PROBE_PATH}",
             ssl=False,
             timeout=aiohttp.ClientTimeout(total=8),
         ) as resp:
             await resp.read()
-            return resp.status in (200, 401)
+            # Any HTTP answer (200/400/404) proves TLS is up; /api/ needed no
+            # token and got 401, which HA logged as a failed login from 127.0.0.1.
+            return resp.status < 500
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return False
 

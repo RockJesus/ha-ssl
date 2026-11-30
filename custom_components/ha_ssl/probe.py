@@ -52,7 +52,7 @@ async def async_probe_self(session: aiohttp.ClientSession) -> list[dict[str, obj
     results: list[dict[str, object]] = []
     for scheme, ssl_flag in (("http", False), ("https", False)):
         started = time.monotonic()
-        url = f"{scheme}://127.0.0.1:8123/api/"
+        url = f"{scheme}://127.0.0.1:8123/auth/providers"
         kwargs: dict[str, object] = {"timeout": aiohttp.ClientTimeout(total=10)}
         if scheme == "https":
             kwargs["ssl"] = ssl_flag
