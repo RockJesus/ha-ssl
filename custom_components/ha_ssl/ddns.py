@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import re
@@ -165,6 +166,16 @@ def _ipv6_usable(value: str) -> bool:
     return bool(address.is_global) and not address.is_link_local
 
 
+def _describe_fetch_error(err: BaseException, timeout: int) -> str:
+    """Readable reason for a failed probe; TimeoutError stringifies to ""."""
+    if isinstance(err, asyncio.TimeoutError):
+        return f"请求超时（{timeout} 秒未响应）"
+    text = str(err).strip()
+    if text:
+        return text
+    return f"{type(err).__name__}：{err!r}".rstrip("： ")
+
+
 async def _async_query_ip(
     session: aiohttp.ClientSession,
     endpoints: tuple[str, ...],
@@ -180,8 +191,20 @@ async def _async_query_ip(
                 url, timeout=timeout, headers={"User-Agent": "ha-ssl (Home Assistant)"}
             ) as resp:
                 text = (await resp.text()).strip()
+                status = resp.status
         except Exception as err:  # noqa: BLE001 - try the next endpoint
-            failures.append(f"{url}: {err}")
+            reason = _describe_fetch_error(err, PUBLIC_IP_TIMEOUT)
+            failures.append(f"{url}: {reason}")
+            _LOGGER.debug("探测 IPv%d 地址失败 %s：%s", family, url, reason)
+            continue
+
+        if status >= 400:
+            failures.append(f"{url}: HTTP {status}")
+            _LOGGER.debug("探测 IPv%d 地址失败 %s：HTTP %s", family, url, status)
+            continue
+        if not text:
+            failures.append(f"{url}: 响应为空（HTTP {status}）")
+            _LOGGER.debug("探测 IPv%d 地址失败 %s：响应为空", family, url)
             continue
 
         if family == 4:
