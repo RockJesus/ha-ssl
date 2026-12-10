@@ -21,13 +21,16 @@ class DnsProviderError(Exception):
         payload: dict[str, Any] | None = None,
         code: str | None = None,
         transient: bool = False,
+        throttle: bool = False,
     ) -> None:
         """Store the raw payload and vendor error code for diagnostics."""
         super().__init__(message)
         self.payload = payload or {}
         self.code = code
-        # True 表示"这次没问到答案"（超时/网络错），而不是云端确实不对。
+        # True 表示"这次没问到答案"（超时/网络错/限流），而不是云端确实不对。
         self.transient = transient
+        # True 表示这是配额/限流拒绝，需要按冷却处理，避免窗口内反复重试。
+        self.throttle = throttle
 
 
 def describe_network_error(err: BaseException, timeout: float) -> DnsProviderError:
@@ -43,6 +46,31 @@ def describe_network_error(err: BaseException, timeout: float) -> DnsProviderErr
         )
     detail = str(err).strip() or type(err).__name__
     return DnsProviderError(f"网络错误：{detail}", transient=True)
+
+
+_THROTTLE_CODES = {
+    "throttling",
+    "flowcontrol",
+    "flowcontrolexceed",
+    "quotaexceed",
+    "throttling.exceed",
+}
+_THROTTLE_KEYWORDS = (
+    "throttl",
+    "flow control",
+    "exceeded the maximum traffic",
+    "too many",
+    "rate limit",
+)
+
+
+def is_throttle_error(code: str | None, message: str) -> bool:
+    """Whether the vendor reply is a quota / rate-limit refusal, not a real state."""
+    code = (code or "").strip().lower()
+    if code in _THROTTLE_CODES:
+        return True
+    text = message.lower()
+    return any(keyword in text for keyword in _THROTTLE_KEYWORDS)
 
 
 class DnsProvider(ABC):

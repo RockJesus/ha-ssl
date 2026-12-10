@@ -34,6 +34,8 @@ from .const import (
     DDNS_MAX_TTL,
     DDNS_MIN_INTERVAL,
     DDNS_MIN_TTL,
+    DDNS_THROTTLE_COOLDOWN,
+    LEGACY_DDNS_INTERVAL,
     DEFAULT_DDNS_AUTO_SYNC,
     DEFAULT_DDNS_INTERVAL,
     DEFAULT_DDNS_NOTIFY,
@@ -396,11 +398,17 @@ class DdnsCoordinator(DataUpdateCoordinator[DdnsState]):
         domain: str,
     ) -> None:
         """Set up the loop from the entry options."""
+        raw_interval = entry.options.get(CONF_DDNS_INTERVAL)
         try:
-            minutes = int(entry.options.get(CONF_DDNS_INTERVAL, DEFAULT_DDNS_INTERVAL))
+            minutes = int(raw_interval) if raw_interval is not None else DEFAULT_DDNS_INTERVAL
         except (TypeError, ValueError):
             minutes = DEFAULT_DDNS_INTERVAL
+        # 旧默认 5 分钟在免费解析接口配额下偏紧，升级时自动迁到 10 分钟；
+        # 只有沿用旧默认值的条目会被迁移，用户手动改过的值不受影响。
+        if raw_interval is None or minutes == LEGACY_DDNS_INTERVAL:
+            minutes = DEFAULT_DDNS_INTERVAL
         minutes = max(DDNS_MIN_INTERVAL, min(DDNS_MAX_INTERVAL, minutes))
+        self._interval_minutes = minutes
 
         super().__init__(
             hass,
@@ -442,6 +450,9 @@ class DdnsCoordinator(DataUpdateCoordinator[DdnsState]):
         # 避免一次接口超时就把实体翻成「故障」。
         self._last_healthy: dict[str, dict[str, Any]] = {}
         self._last_pending_signature: tuple[str, ...] = ()
+        # 限流冷却：被解析接口限流的记录在冷却期内不再调用接口。
+        self._cooldown_until: dict[str, datetime] = {}
+        self._last_error_by_key: dict[str, str] = {}
         self._history: list[dict[str, Any]] = []
 
     def _async_provider(self) -> DnsProvider:
@@ -670,47 +681,89 @@ class DdnsCoordinator(DataUpdateCoordinator[DdnsState]):
                     state.results[spec.key] = RecordResult(
                         rtype=spec.rtype, name=spec.name, error=message, transient=True
                     )
+                    self._last_error_by_key.pop(spec.key, None)
                     continue
-            try:
-                result = (
-                    await self._async_reconcile(
-                        provider, spec.rtype, spec.name, value
-                    )
-                    if write
-                    else await self._async_compare(
-                        provider, spec.rtype, spec.name, value
-                    )
-                )
-            except (DnsProviderError, DdnsError) as err:
-                reason = _error_text(err)
-                transient = getattr(err, "transient", False) or isinstance(
-                    err, DdnsError
-                )
+
+            snapshot = self._last_healthy.get(spec.key)
+            cooldown = self._cooldown_until.get(spec.key)
+            in_cooldown = cooldown is not None and cooldown > dt_util.utcnow()
+            unchanged = (
+                snapshot is not None
+                and snapshot["value"] == value
+                and snapshot["cloud_value"] == value
+            )
+            # 公网 IP 未变且上一轮确认云端已匹配：本轮不调用解析接口，省配额；
+            # 手动「立即同步」不受此跳过规则影响。
+            skip_provider = not force_write and spec.value == "auto" and unchanged
+
+            if skip_provider or in_cooldown:
                 result = RecordResult(
                     rtype=spec.rtype,
                     name=spec.name,
                     value=value,
-                    error=reason,
-                    transient=transient,
+                    expected=value,
+                    previous=snapshot["cloud_value"] if snapshot else None,
                 )
-                errors.append(f"{spec.key}：{reason}")
-                if transient:
+                if in_cooldown:
+                    result.transient = True
+                    result.error = self._last_error_by_key.get(spec.key)
+                if skip_provider:
+                    _LOGGER.debug(
+                        "DDNS 记录未变化，跳过接口调用：%s %s = %s",
+                        spec.name,
+                        spec.rtype,
+                        value,
+                    )
+            else:
+                try:
+                    result = (
+                        await self._async_reconcile(
+                            provider, spec.rtype, spec.name, value
+                        )
+                        if write
+                        else await self._async_compare(
+                            provider, spec.rtype, spec.name, value
+                        )
+                    )
+                except (DnsProviderError, DdnsError) as err:
+                    reason = _error_text(err)
+                    transient = getattr(err, "transient", False) or isinstance(
+                        err, DdnsError
+                    )
+                    if getattr(err, "throttle", False):
+                        self._cooldown_until[spec.key] = dt_util.utcnow() + timedelta(
+                            minutes=DDNS_THROTTLE_COOLDOWN
+                        )
+                    self._last_error_by_key[spec.key] = reason
+                    result = RecordResult(
+                        rtype=spec.rtype,
+                        name=spec.name,
+                        value=value,
+                        error=reason,
+                        transient=transient,
+                    )
+                    errors.append(f"{spec.key}：{reason}")
+                    if transient:
+                        probe_errors.append(f"{spec.key}：{reason}")
+                    else:
+                        notify_errors.append(f"{spec.key}：{reason}")
+                    _LOGGER.warning("DDNS 处理 %s 失败：%s", spec.key, reason)
+                except Exception as err:  # noqa: BLE001 - keep the loop alive
+                    reason = _error_text(err)
+                    self._last_error_by_key[spec.key] = reason
+                    result = RecordResult(
+                        rtype=spec.rtype,
+                        name=spec.name,
+                        value=value,
+                        error=reason,
+                        transient=True,
+                    )
+                    errors.append(f"{spec.key}：{reason}")
                     probe_errors.append(f"{spec.key}：{reason}")
-                else:
-                    notify_errors.append(f"{spec.key}：{reason}")
-                _LOGGER.warning("DDNS 处理 %s 失败：%s", spec.key, reason)
-            except Exception as err:  # noqa: BLE001 - keep the loop alive
-                reason = _error_text(err)
-                result = RecordResult(
-                    rtype=spec.rtype,
-                    name=spec.name,
-                    value=value,
-                    error=reason,
-                    transient=True,
-                )
-                errors.append(f"{spec.key}：{reason}")
-                probe_errors.append(f"{spec.key}：{reason}")
-                _LOGGER.exception("DDNS 循环异常（%s）：%s", spec.key, reason)
+                    _LOGGER.exception("DDNS 循环异常（%s）：%s", spec.key, reason)
+
+            if result.error is None:
+                self._last_error_by_key.pop(spec.key, None)
             if result.pending:
                 state.pending.append(spec.key)
             self._remember_healthy(spec.key, result)
@@ -849,6 +902,7 @@ class DdnsCoordinator(DataUpdateCoordinator[DdnsState]):
             "record_types": self.record_types,
             "records_configured": len(self.specs),
             "auto_sync": self.auto_sync,
+            "interval_minutes": self._interval_minutes,
             "managed_names": list(self.managed_names),
             "pending": list(state.pending),
             "ttl": self.ttl,

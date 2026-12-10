@@ -20,7 +20,12 @@ from urllib.parse import quote
 import aiohttp
 
 from ..const import ALIYUN_API_TIMEOUT, ALIYUN_DNS_ENDPOINT, ALIYUN_DNS_VERSION
-from .base import DnsProvider, DnsProviderError, describe_network_error
+from .base import (
+    DnsProvider,
+    DnsProviderError,
+    describe_network_error,
+    is_throttle_error,
+)
 
 # 严格按错误码判定，不用子串匹配：InvalidAccessKeyId.NotFound 也含 NotFound，
 # 直接匹配会把凭据错误误当成“域名不存在”，一路 continue 后报出误导性的错误。
@@ -144,6 +149,16 @@ class AliyunProvider(DnsProvider):
                 or f"HTTP {status}"
             )
             code = str(payload.get("Code") or "")
+            if is_throttle_error(code, message):
+                # 配额/限流：这一轮没写进去，但不是云端真的不对，按瞬时失败处理，
+                # 保留上一轮健康值并在下一轮自动重试，不弹持久通知。
+                raise DnsProviderError(
+                    f"解析接口被限流（本次未写入，下一轮自动重试）：{message}",
+                    payload,
+                    code,
+                    transient=True,
+                    throttle=True,
+                )
             raise DnsProviderError(
                 f"阿里云 DNS 接口报错（{code or status}）：{message}", payload, code
             )
