@@ -97,6 +97,9 @@ CREDENTIAL_FIELDS: dict[str, tuple[str, ...]] = {
     PROVIDER_DNSPOD: (CONF_DNSPOD_TOKEN_ID, CONF_DNSPOD_TOKEN),
     PROVIDER_CLOUDFLARE: (CONF_CLOUDFLARE_API_TOKEN,),
 }
+_ALL_CREDENTIAL_FIELDS: tuple[str, ...] = tuple(
+    field for fields in CREDENTIAL_FIELDS.values() for field in fields
+)
 
 
 def _normalize_domain(raw: str) -> str:
@@ -427,7 +430,7 @@ class HaSslConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Edit the stored provider and credentials of an existing entry."""
+        """Pick the provider and basics when editing an existing entry."""
         entry = self._get_reconfigure_entry()
         if entry is None:
             return self.async_abort(reason="reconfigure_failed")
@@ -439,24 +442,81 @@ class HaSslConfigFlow(ConfigFlow, domain=DOMAIN):
             domain = _normalize_domain(
                 str(user_input.get(CONF_DOMAIN) or entry.data[CONF_DOMAIN])
             )
-            data: dict[str, Any] = {
-                **entry.data,
-                CONF_PROVIDER: provider,
-                CONF_DOMAIN: domain,
-                CONF_CERT_DIR: str(
-                    user_input.get(CONF_CERT_DIR)
-                    or entry.data.get(CONF_CERT_DIR)
-                    or DEFAULT_CERT_DIR
-                ),
-                CONF_STAGING: bool(
-                    user_input.get(
-                        CONF_STAGING, entry.data.get(CONF_STAGING, False)
-                    )
-                ),
+            if not domain:
+                errors["base"] = "domain_required"
+            else:
+                self._reconfigure_pending = {
+                    CONF_PROVIDER: provider,
+                    CONF_DOMAIN: domain,
+                    CONF_CERT_DIR: str(
+                        user_input.get(CONF_CERT_DIR)
+                        or entry.data.get(CONF_CERT_DIR)
+                        or DEFAULT_CERT_DIR
+                    ),
+                    CONF_STAGING: bool(
+                        user_input.get(
+                            CONF_STAGING, entry.data.get(CONF_STAGING, False)
+                        )
+                    ),
+                }
+                return await self.async_step_reconfigure_credentials()
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_PROVIDER, default=str(entry.data[CONF_PROVIDER])
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(value=key, label=label)
+                                for key, label in PROVIDER_CLASSES.items()
+                            ],
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_DOMAIN, default=str(entry.data.get(CONF_DOMAIN) or "")
+                    ): str,
+                    vol.Optional(
+                        CONF_CERT_DIR,
+                        default=str(entry.data.get(CONF_CERT_DIR) or DEFAULT_CERT_DIR),
+                    ): str,
+                    vol.Optional(
+                        CONF_STAGING,
+                        default=bool(entry.data.get(CONF_STAGING, False)),
+                    ): bool,
+                }
+            ),
+            errors=errors,
+            description_placeholders={
+                "domain": str(entry.data.get(CONF_DOMAIN, "")),
+            },
+        )
+
+    async def async_step_reconfigure_credentials(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Collect credentials for the provider chosen in step one."""
+        entry = self._reconfigure_entry
+        pending = getattr(self, "_reconfigure_pending", None)
+        if entry is None or pending is None:
+            return self.async_abort(reason="reconfigure_failed")
+        provider = str(pending[CONF_PROVIDER])
+        domain = str(pending[CONF_DOMAIN])
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            # 切换服务商时清掉旧服务商遗留的凭据字段，再写入新服务商的。
+            data = {
+                key: value
+                for key, value in entry.data.items()
+                if key not in _ALL_CREDENTIAL_FIELDS
             }
+            data.update(pending)
             for field in CREDENTIAL_FIELDS[provider]:
-                if field in user_input:
-                    data[field] = user_input[field]
+                data[field] = str(user_input.get(field) or "")
             try:
                 await _async_validate(self.hass, provider, data, domain)
             except DnsProviderError as err:
@@ -471,32 +531,17 @@ class HaSslConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 return self.async_abort(reason="reconfigure_successful")
 
-        credential_defaults = {
+        defaults = {
             field: str(entry.data.get(field) or "")
-            for field in CREDENTIAL_FIELDS[str(entry.data[CONF_PROVIDER])]
+            for field in CREDENTIAL_FIELDS[provider]
         }
-        schema: dict[Any, Any] = {
-            vol.Required(CONF_PROVIDER, default=str(entry.data[CONF_PROVIDER])): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value=key, label=label)
-                        for key, label in PROVIDER_CLASSES.items()
-                    ],
-                    mode=selector.SelectSelectorMode.LIST,
-                )
-            ),
-            vol.Required(CONF_DOMAIN, default=str(entry.data.get(CONF_DOMAIN) or "")): str,
-            vol.Optional(CONF_CERT_DIR, default=str(entry.data.get(CONF_CERT_DIR) or DEFAULT_CERT_DIR)): str,
-            vol.Optional(CONF_STAGING, default=bool(entry.data.get(CONF_STAGING, False))): bool,
-        }
-        for field, default in credential_defaults.items():
-            schema[vol.Required(field, default=default)] = str
         return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=vol.Schema(schema),
+            step_id="reconfigure_credentials",
+            data_schema=self._credentials_schema(provider, defaults),
             errors=errors,
             description_placeholders={
-                "domain": str(entry.data.get(CONF_DOMAIN, "")),
+                "provider": PROVIDER_CLASSES[provider],
+                "provider_help": PROVIDER_HELP.get(provider, ""),
             },
         )
 

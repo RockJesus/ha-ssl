@@ -75,12 +75,21 @@
       },
       "reconfigure": {
         "title": "Reconfigure",
-        "description": "Change the DNS provider, domain or credentials. The entry reloads automatically after saving.",
+        "description": "Change the DNS provider, domain or certificate directory. Credentials for the chosen provider come next. The entry reloads automatically after saving.",
         "data": {
           "provider": "DNS provider",
           "domain": "Certificate domain",
           "cert_dir": "Certificate output directory",
-          "staging": "Use the Let's Encrypt staging environment",
+          "staging": "Use the Let's Encrypt staging environment"
+        },
+        "data_description": {
+          "domain": "Domain the certificate is issued for and the records maintained under"
+        }
+      },
+      "reconfigure_credentials": {
+        "title": "Enter {provider} credentials",
+        "description": "{provider_help}\n\nOn save the credentials are used to query {provider} and verify the domain.",
+        "data": {
           "aliyun_access_key_id": "Aliyun AccessKey ID",
           "aliyun_access_key_secret": "Aliyun AccessKey Secret",
           "dnspod_token_id": "DNSPod Token ID",
@@ -88,7 +97,6 @@
           "cloudflare_api_token": "Cloudflare API Token"
         },
         "data_description": {
-          "domain": "Domain the certificate is issued for and the records maintained under",
           "aliyun_access_key_id": "24-character ID starting with LTAI",
           "aliyun_access_key_secret": "Shown only once at creation — copy it immediately",
           "dnspod_token_id": "Numeric token ID",
