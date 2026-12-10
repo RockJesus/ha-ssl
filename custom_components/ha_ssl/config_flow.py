@@ -356,6 +356,150 @@ class HaSslConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the options flow."""
         return HaSslOptionsFlow()
 
+    def _credentials_schema(
+        self, provider: str, defaults: dict[str, str]
+    ) -> vol.Schema:
+        """Build the per-provider credential form, prefilled when editing."""
+        return vol.Schema(
+            {
+                vol.Required(field, default=defaults.get(field, "")): str
+                for field in CREDENTIAL_FIELDS[provider]
+            }
+        )
+
+    def _get_reauth_entry(self) -> ConfigEntry | None:
+        """Return the entry that requested reauthentication."""
+        return self.hass.config_entries.async_get_entry(self.context["entry_id"])
+
+    def _get_reconfigure_entry(self) -> ConfigEntry | None:
+        """Return the entry being reconfigured."""
+        return self.hass.config_entries.async_get_entry(self.context["entry_id"])
+
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Re-ask for the stored credentials after they stopped working."""
+        self._reauth_entry = self._get_reauth_entry()
+        if self._reauth_entry is None:
+            return self.async_abort(reason="reauth_failed")
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate the new credentials against the existing entry."""
+        entry = self._reauth_entry
+        if entry is None:
+            return self.async_abort(reason="reauth_failed")
+        provider = str(entry.data[CONF_PROVIDER])
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            data = {**entry.data, **user_input}
+            try:
+                await _async_validate(
+                    self.hass, provider, data, str(entry.data[CONF_DOMAIN])
+                )
+            except DnsProviderError as err:
+                _LOGGER.error("重新认证校验 %s 凭据失败：%s", provider, err)
+                errors["base"] = "invalid_auth"
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("重新认证校验 %s 凭据时出现异常", provider)
+                errors["base"] = "cannot_connect"
+            else:
+                self.hass.config_entries.async_update_entry(entry, data=data)
+                return self.async_abort(reason="reauth_successful")
+
+        defaults = {
+            field: str(entry.data.get(field) or "")
+            for field in CREDENTIAL_FIELDS[provider]
+        }
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=self._credentials_schema(provider, defaults),
+            errors=errors,
+            description_placeholders={
+                "provider": PROVIDER_CLASSES[provider],
+                "provider_help": PROVIDER_HELP.get(provider, ""),
+            },
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the stored provider and credentials of an existing entry."""
+        entry = self._get_reconfigure_entry()
+        if entry is None:
+            return self.async_abort(reason="reconfigure_failed")
+        self._reconfigure_entry = entry
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            provider = str(user_input.get(CONF_PROVIDER) or entry.data[CONF_PROVIDER])
+            domain = _normalize_domain(
+                str(user_input.get(CONF_DOMAIN) or entry.data[CONF_DOMAIN])
+            )
+            data: dict[str, Any] = {
+                **entry.data,
+                CONF_PROVIDER: provider,
+                CONF_DOMAIN: domain,
+                CONF_CERT_DIR: str(
+                    user_input.get(CONF_CERT_DIR)
+                    or entry.data.get(CONF_CERT_DIR)
+                    or DEFAULT_CERT_DIR
+                ),
+                CONF_STAGING: bool(
+                    user_input.get(
+                        CONF_STAGING, entry.data.get(CONF_STAGING, False)
+                    )
+                ),
+            }
+            for field in CREDENTIAL_FIELDS[provider]:
+                if field in user_input:
+                    data[field] = user_input[field]
+            try:
+                await _async_validate(self.hass, provider, data, domain)
+            except DnsProviderError as err:
+                _LOGGER.error("重新配置校验 %s 凭据失败：%s", provider, err)
+                errors["base"] = "invalid_auth"
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("重新配置校验 %s 凭据时出现异常", provider)
+                errors["base"] = "cannot_connect"
+            else:
+                self.hass.config_entries.async_update_entry(
+                    entry, data=data, title=domain
+                )
+                return self.async_abort(reason="reconfigure_successful")
+
+        credential_defaults = {
+            field: str(entry.data.get(field) or "")
+            for field in CREDENTIAL_FIELDS[str(entry.data[CONF_PROVIDER])]
+        }
+        schema: dict[Any, Any] = {
+            vol.Required(CONF_PROVIDER, default=str(entry.data[CONF_PROVIDER])): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=key, label=label)
+                        for key, label in PROVIDER_CLASSES.items()
+                    ],
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+            vol.Required(CONF_DOMAIN, default=str(entry.data.get(CONF_DOMAIN) or "")): str,
+            vol.Optional(CONF_CERT_DIR, default=str(entry.data.get(CONF_CERT_DIR) or DEFAULT_CERT_DIR)): str,
+            vol.Optional(CONF_STAGING, default=bool(entry.data.get(CONF_STAGING, False))): bool,
+        }
+        for field, default in credential_defaults.items():
+            schema[vol.Required(field, default=default)] = str
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(schema),
+            errors=errors,
+            description_placeholders={
+                "domain": str(entry.data.get(CONF_DOMAIN, "")),
+            },
+        )
+
 
 class HaSslOptionsFlow(OptionsFlow):
     """Tune renewal behaviour."""

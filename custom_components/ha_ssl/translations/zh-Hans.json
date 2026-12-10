@@ -54,6 +54,47 @@
           "ddns_notify": "IP 变化或写记录失败时发一条持久通知",
           "ddns_auto_sync": "开启时公网地址一变就把新值写进云端记录；关闭后只检测并提醒，需要点「立即同步 DDNS」按钮才写入"
         }
+      },
+      "reauth_confirm": {
+        "title": "重新认证",
+        "description": "保存的 {provider} 凭据已失效或无权限，请重新填写。\n\n{provider_help}",
+        "data": {
+          "aliyun_access_key_id": "阿里云 AccessKey ID",
+          "aliyun_access_key_secret": "阿里云 AccessKey Secret",
+          "dnspod_token_id": "DNSPod Token ID",
+          "dnspod_token": "DNSPod Token",
+          "cloudflare_api_token": "Cloudflare API Token"
+        },
+        "data_description": {
+          "aliyun_access_key_id": "形如 LTAI 开头的 24 位 ID",
+          "aliyun_access_key_secret": "AccessKey 创建时只显示一次，请当场复制",
+          "dnspod_token_id": "纯数字的 Token ID",
+          "dnspod_token": "创建 Token 时显示的密钥串",
+          "cloudflare_api_token": "需要 Zone.DNS 的编辑权限"
+        }
+      },
+      "reconfigure": {
+        "title": "重新配置",
+        "description": "修改 DNS 服务商、域名或凭据；保存后条目会自动重新加载。",
+        "data": {
+          "provider": "DNS 服务商",
+          "domain": "证书域名",
+          "cert_dir": "证书输出目录",
+          "staging": "使用 Let's Encrypt 测试环境",
+          "aliyun_access_key_id": "阿里云 AccessKey ID",
+          "aliyun_access_key_secret": "阿里云 AccessKey Secret",
+          "dnspod_token_id": "DNSPod Token ID",
+          "dnspod_token": "DNSPod Token",
+          "cloudflare_api_token": "Cloudflare API Token"
+        },
+        "data_description": {
+          "domain": "要签发证书并维护解析记录的域名",
+          "aliyun_access_key_id": "形如 LTAI 开头的 24 位 ID",
+          "aliyun_access_key_secret": "AccessKey 创建时只显示一次，请当场复制",
+          "dnspod_token_id": "纯数字的 Token ID",
+          "dnspod_token": "创建 Token 时显示的密钥串",
+          "cloudflare_api_token": "需要 Zone.DNS 的编辑权限"
+        }
       }
     },
     "error": {
@@ -63,7 +104,11 @@
       "invalid_record": "解析记录不是合法的域名"
     },
     "abort": {
-      "already_configured": "这个域名已经配置过了，直接用它现有的证书即可"
+      "already_configured": "这个域名已经配置过了，直接用它现有的证书即可",
+      "reauth_successful": "凭据已更新",
+      "reconfigure_successful": "配置已更新",
+      "reauth_failed": "找不到需要重新认证的配置",
+      "reconfigure_failed": "找不到需要重新配置的配置"
     }
   },
   "options": {

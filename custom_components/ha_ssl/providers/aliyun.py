@@ -24,6 +24,7 @@ from .base import (
     DnsProvider,
     DnsProviderError,
     describe_network_error,
+    is_auth_error,
     is_throttle_error,
 )
 
@@ -160,7 +161,10 @@ class AliyunProvider(DnsProvider):
                     throttle=True,
                 )
             raise DnsProviderError(
-                f"阿里云 DNS 接口报错（{code or status}）：{message}", payload, code
+                f"阿里云 DNS 接口报错（{code or status}）：{message}",
+                payload,
+                code,
+                invalid_auth=is_auth_error(code, message, status),
             )
 
         return payload

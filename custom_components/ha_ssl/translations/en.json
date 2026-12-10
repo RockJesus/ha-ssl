@@ -54,6 +54,47 @@
           "ddns_notify": "Send a persistent notification when the IP changes or a record write fails",
           "ddns_auto_sync": "When on, a changed public address is written to the DNS provider right away. When off, the integration only detects and notifies, and the “Sync DDNS now” button applies the change"
         }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate",
+        "description": "The saved {provider} credentials stopped working or lack permission. Please re-enter them.\n\n{provider_help}",
+        "data": {
+          "aliyun_access_key_id": "Aliyun AccessKey ID",
+          "aliyun_access_key_secret": "Aliyun AccessKey Secret",
+          "dnspod_token_id": "DNSPod Token ID",
+          "dnspod_token": "DNSPod Token",
+          "cloudflare_api_token": "Cloudflare API Token"
+        },
+        "data_description": {
+          "aliyun_access_key_id": "24-character ID starting with LTAI",
+          "aliyun_access_key_secret": "Shown only once at creation — copy it immediately",
+          "dnspod_token_id": "Numeric token ID",
+          "dnspod_token": "Secret string shown when the token is created",
+          "cloudflare_api_token": "Requires Zone.DNS edit permission"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure",
+        "description": "Change the DNS provider, domain or credentials. The entry reloads automatically after saving.",
+        "data": {
+          "provider": "DNS provider",
+          "domain": "Certificate domain",
+          "cert_dir": "Certificate output directory",
+          "staging": "Use the Let's Encrypt staging environment",
+          "aliyun_access_key_id": "Aliyun AccessKey ID",
+          "aliyun_access_key_secret": "Aliyun AccessKey Secret",
+          "dnspod_token_id": "DNSPod Token ID",
+          "dnspod_token": "DNSPod Token",
+          "cloudflare_api_token": "Cloudflare API Token"
+        },
+        "data_description": {
+          "domain": "Domain the certificate is issued for and the records maintained under",
+          "aliyun_access_key_id": "24-character ID starting with LTAI",
+          "aliyun_access_key_secret": "Shown only once at creation — copy it immediately",
+          "dnspod_token_id": "Numeric token ID",
+          "dnspod_token": "Secret string shown when the token is created",
+          "cloudflare_api_token": "Requires Zone.DNS edit permission"
+        }
       }
     },
     "error": {
@@ -63,7 +104,11 @@
       "invalid_record": "That record name is not a valid hostname"
     },
     "abort": {
-      "already_configured": "This domain is already configured — its existing certificate is reused"
+      "already_configured": "This domain is already configured — its existing certificate is reused",
+      "reauth_successful": "Credentials updated",
+      "reconfigure_successful": "Configuration updated",
+      "reauth_failed": "No entry found to re-authenticate",
+      "reconfigure_failed": "No entry found to reconfigure"
     }
   },
   "options": {

@@ -16,7 +16,9 @@ from homeassistant.core import (
     ServiceResponse,
     SupportsResponse,
 )
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.service import async_register_admin_service
 
@@ -42,12 +44,17 @@ from .const import (
     ACCOUNT_KEY_DIR,
     ACCOUNT_KEY_FILE,
     CONF_DDNS_ENABLED,
+    CONF_DDNS_INTERVAL,
+    CONF_DOMAIN,
     CONF_HTTPS_PORT,
+    CONF_PROVIDER,
     CONF_RESTART,
     CONF_TLS_PROFILE,
     DEFAULT_DDNS_ENABLED,
+    DEFAULT_DDNS_INTERVAL,
     DEFAULT_HTTPS_PORT,
     DOMAIN,
+    LEGACY_DDNS_INTERVAL,
     PLATFORMS,
     SERVICE_BACKUP_CERT,
     SERVICE_CONFIGURE_HTTPS,
@@ -62,6 +69,7 @@ from .const import (
 )
 from .coordinator import AcmeCertCoordinator
 from .ddns import DdnsCoordinator, async_get_public_ip
+from .providers import DnsProviderError, async_create_provider
 from .probe import (
     async_probe_cas,
     async_probe_self,
@@ -78,13 +86,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # 证书目录只在启动时解析一次（含磁盘探测），之后属性读取纯内存，
     # 事件循环上的异步代码不会再触发 .exists()。
     await hass.async_add_executor_job(manager.resolve_cert_dir)
-    coordinator = AcmeCertCoordinator(hass, entry, manager)
 
+    # 启动时先用保存的凭据探一次域名归属：凭据失效交给 HA 重新认证流程，
+    # 其他云端错误按临时不可用处理，避免把条目永久标红。
+    session = async_get_clientsession(hass)
+    try:
+        probe = async_create_provider(
+            session, str(entry.data[CONF_PROVIDER]), dict(entry.data)
+        )
+        await probe.async_find_zone(str(entry.data[CONF_DOMAIN]))
+    except DnsProviderError as err:
+        if getattr(err, "invalid_auth", False):
+            raise ConfigEntryAuthFailed(str(err)) from err
+        raise ConfigEntryNotReady(str(err)) from err
+
+    coordinator = AcmeCertCoordinator(hass, entry, manager)
     await coordinator.async_config_entry_first_refresh()
 
     coordinator.ddns = None
     if entry.options.get(CONF_DDNS_ENABLED, DEFAULT_DDNS_ENABLED):
         ddns = DdnsCoordinator(hass, entry, manager.domain)
+        # 旧默认 5 分钟的条目运行时已迁到 10 分钟，把迁移结果回写配置项，
+        # 避免选项界面仍显示旧的 5 分钟；手动改过的值不受影响。
+        raw_interval = entry.options.get(CONF_DDNS_INTERVAL)
+        try:
+            stored_interval = int(raw_interval) if raw_interval is not None else None
+        except (TypeError, ValueError):
+            stored_interval = None
+        if stored_interval is None or stored_interval == LEGACY_DDNS_INTERVAL:
+            hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    **entry.options,
+                    CONF_DDNS_INTERVAL: DEFAULT_DDNS_INTERVAL,
+                },
+            )
         await ddns.async_config_entry_first_refresh()
         coordinator.ddns = ddns
 

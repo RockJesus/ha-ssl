@@ -22,6 +22,7 @@ class DnsProviderError(Exception):
         code: str | None = None,
         transient: bool = False,
         throttle: bool = False,
+        invalid_auth: bool = False,
     ) -> None:
         """Store the raw payload and vendor error code for diagnostics."""
         super().__init__(message)
@@ -31,6 +32,8 @@ class DnsProviderError(Exception):
         self.transient = transient
         # True 表示这是配额/限流拒绝，需要按冷却处理，避免窗口内反复重试。
         self.throttle = throttle
+        # True 表示凭据失效/无权限，应触发 HA 的重新认证流程（reauth）。
+        self.invalid_auth = invalid_auth
 
 
 def describe_network_error(err: BaseException, timeout: float) -> DnsProviderError:
@@ -71,6 +74,50 @@ def is_throttle_error(code: str | None, message: str) -> bool:
         return True
     text = message.lower()
     return any(keyword in text for keyword in _THROTTLE_KEYWORDS)
+
+
+_AUTH_CODES = {
+    "invalidaccesskeyid",
+    "invalidaccesskeyid.notfound",
+    "invalidaccesskeysecret",
+    "invalidaccesskey",
+    "signaturedoesnotmatch",
+    "securitytokenexpired",
+    "forbidden.ram",
+}
+_AUTH_KEYWORDS = (
+    "invalid accesskey",
+    "access key id",
+    "signature does not match",
+    "authentication failed",
+    "authentication error",
+    "鉴权失败",
+    "登录失败",
+    "login token",
+    "invalid token",
+    "token 无效",
+)
+
+
+def is_auth_error(
+    code: str | None, message: str, status: int | None = None
+) -> bool:
+    """Whether the vendor reply means the stored credentials no longer work.
+
+    Distinct from a transient network/rate-limit refusal: this one should
+    escalate to Home Assistant's reauthentication flow instead of retrying.
+    """
+    code = (code or "").strip().lower()
+    if code in _AUTH_CODES:
+        return True
+    if status == 401:
+        return True
+    text = (message or "").lower()
+    if status == 403 and any(
+        keyword in text for keyword in ("forbidden", "permission", "授权", "无权")
+    ):
+        return True
+    return any(keyword in text for keyword in _AUTH_KEYWORDS)
 
 
 class DnsProvider(ABC):

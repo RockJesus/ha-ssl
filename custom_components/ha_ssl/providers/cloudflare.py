@@ -9,7 +9,7 @@ from typing import Any
 import aiohttp
 
 from ..const import CLOUDFLARE_API_BASE, PROVIDER_API_TIMEOUT
-from .base import DnsProvider, DnsProviderError, describe_network_error
+from .base import DnsProvider, DnsProviderError, describe_network_error, is_auth_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ class CloudflareProvider(DnsProvider):
                 f"Cloudflare 接口报错（{code or status}）：{message or '请求失败'}",
                 payload,
                 code,
+                invalid_auth=is_auth_error(code, message, status),
             )
         return payload
 

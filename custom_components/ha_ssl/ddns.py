@@ -13,6 +13,7 @@ from typing import Any
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -726,6 +727,9 @@ class DdnsCoordinator(DataUpdateCoordinator[DdnsState]):
                         )
                     )
                 except (DnsProviderError, DdnsError) as err:
+                    if getattr(err, "invalid_auth", False):
+                        # 凭据失效/无权限：交给 HA 触发重新认证流程，不按瞬时失败兜底。
+                        raise ConfigEntryAuthFailed(str(err)) from err
                     reason = _error_text(err)
                     transient = getattr(err, "transient", False) or isinstance(
                         err, DdnsError

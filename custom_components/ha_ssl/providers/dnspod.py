@@ -15,7 +15,7 @@ from typing import Any
 import aiohttp
 
 from ..const import DNSPOD_ENDPOINT, PROVIDER_API_TIMEOUT
-from .base import DnsProvider, DnsProviderError, describe_network_error
+from .base import DnsProvider, DnsProviderError, describe_network_error, is_auth_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,8 +68,13 @@ class DnspodProvider(DnsProvider):
         code = str(status.get("code"))
         if code != "1":
             message = status.get("message") or f"HTTP {status_code}"
+            # DNSPod 状态码 7 为鉴权失败（token 无效/过期）。
+            auth = code == "7" or is_auth_error(code, message, status_code)
             raise DnsProviderError(
-                f"DNSPod 接口报错（{code}）：{message}", payload, code
+                f"DNSPod 接口报错（{code}）：{message}",
+                payload,
+                code,
+                invalid_auth=auth,
             )
         return payload
 
